@@ -1,0 +1,18 @@
+{
+  "goldfish": {
+    "gpt-reviewer": {
+      "cli": "codex",
+      "family": "openai",
+      "model": "gpt-6.1-sol",
+      "access": "read",
+      "expertise": "Code and implementation plan review: logic bugs, edge cases, missing tests"
+    },
+    "gemini-analyst": {
+      "cli": "agy",
+      "family": "google",
+      "model": "gemini-4-argon",
+      "access": "read",
+      "expertise": "Large-codebase and long-document review, design critique, second opinion on architecture"
+    }
+  }
+}
