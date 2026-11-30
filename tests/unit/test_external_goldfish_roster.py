@@ -29,15 +29,17 @@ def test_workspace_without_a_roster_is_off(tmp_path: Path) -> None:
   assert load(tmp_path) is None
 
 
-def test_empty_project_roster_keeps_the_read_only_defaults(tmp_path: Path) -> None:
+def test_empty_project_roster_keeps_the_defaults(tmp_path: Path) -> None:
   roster = load(opt_in(tmp_path, {"goldfish": {}}))
-  assert sorted(roster) == ["gemini-analyst", "gpt-reviewer"]
-  assert {g["access"] for g in roster.values()} == {"read"}
+  assert sorted(roster) == ["gemini-analyst", "gpt-implementer", "gpt-reviewer"]
+  writers = [n for n, g in roster.items() if g["access"] == "write"]
+  assert writers == ["gpt-implementer"]
 
 
 def test_project_entries_add_replace_and_remove(tmp_path: Path) -> None:
   roster = load(opt_in(tmp_path, {"goldfish": {
-      "extra": ENTRY, "gpt-reviewer": ENTRY, "gemini-analyst": None}}))
+      "extra": ENTRY, "gpt-reviewer": ENTRY, "gemini-analyst": None,
+      "gpt-implementer": None}}))
   assert roster == {"extra": ENTRY, "gpt-reviewer": ENTRY}
 
 
@@ -67,7 +69,8 @@ def test_invalid_entry_is_rejected(
     ('{"goldfish": {"a": null, "a": null}}', "duplicate keys"),
     ({"goldfish": {"missing": None}}, "unknown Goldfish"),
     ({"goldfish": {"Bad Name": ENTRY}}, "lowercase"),
-    ({"goldfish": {"gpt-reviewer": None, "gemini-analyst": None}}, "no Goldfish"),
+    ({"goldfish": {"gpt-reviewer": None, "gemini-analyst": None,
+                   "gpt-implementer": None}}, "no Goldfish"),
 ])
 def test_invalid_file_is_rejected(
     tmp_path: Path, content: object, message: str,

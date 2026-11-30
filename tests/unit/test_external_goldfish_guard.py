@@ -206,8 +206,8 @@ def test_a_run_restores_and_reports(
   completed, record = run("mine", goldfish(tmp_path, code), workspace, "task")
   assert completed == (code == 0)
   assert (workspace / "CLAUDE.md").read_text() == "rules"
-  assert "## Control file changes (tell the user)" in record.read_text()
-  assert "WARNING: control files changed" in capsys.readouterr().err
+  assert "## Unexpected changes (tell the user)" in record.read_text()
+  assert "WARNING: unexpected changes" in capsys.readouterr().err
 
 
 def test_an_interrupted_run_is_still_checked(

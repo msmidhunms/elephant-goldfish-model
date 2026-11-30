@@ -3,7 +3,8 @@
 """Remember permission decisions for each workspace.
 
 A rule is `command(...)`, `read_file(...)`, `write_file(...)`, `read_url(...)`,
-or `mcp(server/tool)`. Rules match the start of a command or path, so a saved
+or `mcp(server/tool)`. `implement(path#hash)` is the user's approval to implement
+one exact version of a spec file. Rules match the start of a command or path, so a saved
 `allow` also covers what follows it. Only known command forms can be allowed.
 This limits mistakes. It is not a security sandbox.
 
@@ -39,7 +40,8 @@ import re
 import sys
 import tempfile
 
-RULE = re.compile(r"(command|read_file|write_file|read_url|mcp)\((.+)\)")
+RULE = re.compile(
+    r"(command|read_file|write_file|read_url|mcp|implement)\((.+)\)")
 MAX_LENGTH = 200
 DECISION = re.compile(r"(allow|deny|forget)((?:[\s,]+p\d+)+)", re.IGNORECASE)
 
@@ -134,11 +136,37 @@ def _path_problem(kind: str, target: str, workspace: Path) -> str:
   return ""
 
 
+def spec_version(workspace: Path, name: str) -> tuple[str, bytes]:
+  """Return the approval rule for a spec file as it is now, and its content."""
+  root = workspace.resolve()
+  path = (root / name).resolve()
+  if not path.is_relative_to(root) or not path.is_file():
+    raise PermissionStoreError(f"the spec must be a file in the project: {name}")
+  relative = path.relative_to(root).as_posix()
+  blocked = _path_problem("read_file", relative, root)
+  if blocked:
+    raise PermissionStoreError(f"unsupported spec path {name}: {blocked}")
+  content = path.read_bytes()
+  version = hashlib.sha256(content).hexdigest()[:12]
+  return f"implement({relative}#{version})", content
+
+
+def _spec_problem(target: str, workspace: Path) -> str:
+  name = target.rpartition("#")[0]
+  try:
+    current = spec_version(workspace, name)[0]
+  except (PermissionStoreError, OSError) as error:
+    return str(error)
+  return "" if current == f"implement({target})" else "the spec has changed"
+
+
 def problem(rule: str, workspace: Path) -> str:
   """Return why a rule can never be saved as allow, or "" if it may be."""
   kind, target = parse(rule)
   if kind == "command":
     return _command_problem(target)
+  if kind == "implement":
+    return _spec_problem(target, workspace)
   if kind == "read_url":
     domain = r"([a-z0-9-]+\.)+[a-z][a-z0-9-]+"
     return "" if re.fullmatch(domain, target) else "needs one domain name"
@@ -264,6 +292,8 @@ def effective(workspace: Path) -> tuple[list, list]:
   """Return the (allow, deny) rules that other tools should receive."""
   allow, deny = [], list(FIXED_DENIES)
   for rule, entry in load(workspace)["rules"].items():
+    if parse(rule)[0] == "implement":
+      continue  # Only the dispatcher uses spec approvals.
     if entry["state"] == "deny":
       deny.append(rule)
     # Check again, in case the rules or the folder changed after the decision.

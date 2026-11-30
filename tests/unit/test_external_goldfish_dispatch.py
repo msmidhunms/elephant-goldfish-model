@@ -162,6 +162,7 @@ def test_command_line_checks_before_running(fake, capsys) -> None:
   writer = GOLDFISH["codex"] | {"access": "write"}
   config.write_text(json.dumps({"goldfish": {"writer": writer}}))
   assert main([str(workspace), "run", "writer", str(brief)]) == 2
+  assert "needs --spec" in capsys.readouterr().err
   assert main([str(workspace), "run", "nobody", str(brief)]) == 2
   assert main([*request[:3], str(workspace / "missing.md")]) == 2
   assert main([str(workspace)]) == 2

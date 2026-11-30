@@ -107,9 +107,10 @@ User <-> Elephant (Claude Opus main session)
     workspace. Reviewers run read-only. This is weaker than the native Claude
     adapters, which restrict reviewer tools. Reports must name the tool and
     model, and state any isolation limit that applies.
-*   **No silent substitution**: A failed, timed-out, or empty run is retried
-    once, then recorded as `not run`. The Elephant does not replace it with its
-    own review.
+*   **No silent substitution**: A failed, timed-out, or empty read-only run is
+    retried once, then recorded as `not run`. A writer is not retried, because
+    it may have left partial changes. The Elephant does not replace a failed run
+    with its own work.
 *   **Permissions**: A Claude Code `UserPromptSubmit` hook records a decision
     when the whole submitted message is one. The user turns it on with
     `setup.py`. Claude Code also runs this hook for scheduled prompts, subagent
@@ -131,6 +132,15 @@ User <-> Elephant (Claude Opus main session)
     reported only. The check cannot tell who made a change, so edits by the user
     or the Elephant during a run are also undone. It runs after the process ends
     and is not a sandbox.
+*   **Writers**: A writing run needs the user's approval of the exact spec
+    version, given as a typed `allow` for `implement(path#hash)`. The dispatcher
+    sends the approved text to the writer and runs one writer at a time in a
+    project. It reports changed commits or branches but undoes none. With
+    `--review-of`, it rejects a reviewer from the writer's model family.
+    `external_goldfish/orchestration.md` tells the Elephant how to verify work,
+    ask for permissions, and keep notes in `.egm/memory.md`. The approval has
+    the same limits as other permission replies, and the orchestration steps are
+    instructions only.
 
 ## Alternatives Considered
 
@@ -177,7 +187,7 @@ Each step is one commit.
 | 8 | `external_goldfish/permissions.py`, `external_goldfish/setup.py` | User-typed decisions and opt-in hook setup. |
 | 9 | `external_goldfish/permissions.py`, `external_goldfish/dispatch.py` | Rules for `agy` runs and Claude Code. |
 | 10 | `external_goldfish/guard.py`, `external_goldfish/dispatch.py` | Restore and report changed control files. |
-| 11 | `external_goldfish/dispatch.py`, `external_goldfish/orchestration.md` | Write access, approval gate, code review, permission requests, and project memory. |
+| 11 | `external_goldfish/dispatch.py`, `external_goldfish/permissions.py`, `external_goldfish/roster.json`, `external_goldfish/orchestration.md` | Write access, spec approval, code review, permission requests, and project memory. |
 | 12 | `scripts/pack_plugin.py`, `docs/external_goldfish.md` | Runtime packaging and user guide. |
 
 Steps 2 to 5 and 7 to 12 also add or extend tests under `tests/unit/`.

@@ -1,5 +1,12 @@
 {
   "goldfish": {
+    "gpt-implementer": {
+      "cli": "codex",
+      "family": "openai",
+      "model": "gpt-6.1-sol",
+      "access": "write",
+      "expertise": "Implementing approved specs: focused code changes with tests"
+    },
     "gpt-reviewer": {
       "cli": "codex",
       "family": "openai",
