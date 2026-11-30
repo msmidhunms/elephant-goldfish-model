@@ -22,6 +22,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import guard  # noqa: E402
 import permissions  # noqa: E402
 import roster as rosters  # noqa: E402
 
@@ -132,10 +133,16 @@ def run(name: str, goldfish: dict, workspace: Path, brief: str,
   custom = goldfish["cli"] == "custom"
   rules = contextlib.nullcontext()
   program = goldfish["argv"][0] if custom else goldfish["cli"]
-  failures, report, err = [], "", ""
+  failures, report, err, changes = [], "", "", []
+  before = None
   if not shutil.which(program):
     failures.append(f"{program} is not installed or not on PATH")
   else:
+    try:
+      before = guard.snapshot(workspace)
+    except (permissions.PermissionStoreError, OSError) as error:
+      failures.append(f"control files could not be recorded: {error}")
+  if before:
     try:
       if custom:
         denied = "\n".join(f"- {r}" for r in permissions.effective(workspace)[1])
@@ -154,6 +161,12 @@ def run(name: str, goldfish: dict, workspace: Path, brief: str,
       # Without the saved denials, do not run. A report that already exists is
       # kept, and the error says that cleanup may be needed.
       failures.append(f"permission rules: {error}")
+    finally:
+      # This also runs if the dispatcher is interrupted.
+      changes = guard.check(workspace, before, runs)
+      if changes:
+        print("\n".join(["WARNING: control files changed during this run:",
+                         *changes]), file=sys.stderr)
   completed = bool(report)
   lines = [
       f"# External Goldfish: {name}", "",
@@ -164,6 +177,9 @@ def run(name: str, goldfish: dict, workspace: Path, brief: str,
   ]
   if failures:
     lines.append(f"*   Failed attempts: {'; '.join(failures)}")
+  if changes:
+    lines += ["", "## Control file changes (tell the user)", "",
+              *(f"*   {change}" for change in changes)]
   if completed:
     lines += ["", "## Report", "", report]
   if err.strip():

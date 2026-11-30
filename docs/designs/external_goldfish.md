@@ -124,8 +124,13 @@ User <-> Elephant (Claude Opus main session)
     run. A read-only run gets no `write_file` allow. Each tool matches rules in
     its own way, which can be wider than here. Codex keeps its own sandbox.
     Custom tools receive the denied list as instructions only.
-*   **Tamper check**: Changes to control files during a run are restored and
-    reported. The check runs after the process ends.
+*   **Tamper check**: After the process ends, changed control files in the
+    workspace and `~/.egm/tools.json` are put back, and the changed version is
+    saved under `.egm/runs/`. In the permission store, only changes that allow
+    more are undone. Changes to other tools' settings in the home folder are
+    reported only. The check cannot tell who made a change, so edits by the user
+    or the Elephant during a run are also undone. It runs after the process ends
+    and is not a sandbox.
 
 ## Alternatives Considered
 
