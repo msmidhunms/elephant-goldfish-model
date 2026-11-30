@@ -39,7 +39,8 @@ LIMITS = {
 }
 BRIEF_RULES = """
 You start with no earlier conversation. Use only this brief and the files it
-names. Do not change files, delegate to other agents, or run commands that
+names, and search the project only if the brief tells you to. Do not read the
+.egm folder, which holds earlier reports. Do not change files, delegate to other agents, or run commands that
 change anything. If an action is denied, do not work around it. Name the action
 and say why you needed it. If you cannot read a required file, say that the
 task is incomplete.
@@ -112,8 +113,12 @@ def attempt(goldfish: dict, workspace: Path, prompt: str,
 
 
 def run(name: str, goldfish: dict, workspace: Path, brief: str,
-        timeout: float = TIMEOUT_SECONDS) -> tuple[bool, Path]:
-  """Run a Goldfish, retry once, and write a report or a `not run` record."""
+        timeout: float = TIMEOUT_SECONDS,
+        check=lambda report: "") -> tuple[bool, Path]:
+  """Run a Goldfish, retry once, and write a report or a `not run` record.
+
+  `check` returns why a report does not count, or "" if it does.
+  """
   runs = workspace / ".egm" / "runs"
   runs.mkdir(parents=True, exist_ok=True)
   ignore = runs / ".gitignore"
@@ -129,9 +134,11 @@ def run(name: str, goldfish: dict, workspace: Path, brief: str,
   else:
     for _ in range(ATTEMPTS):
       report, reason, err = attempt(goldfish, workspace, prompt, timeout)
+      reason = reason or check(report)
       if not reason:
         break
       failures.append(reason)
+      report = ""
   completed = bool(report)
   lines = [
       f"# External Goldfish: {name}", "",

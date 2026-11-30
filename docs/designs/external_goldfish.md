@@ -96,8 +96,9 @@ User <-> Elephant (Claude Opus main session)
     repository cannot choose which program runs. Read-only access is not
     enforced for a custom tool.
 *   **Isolation**: Each review is a new process with no resumed conversation.
-    The brief holds only the persona path, standard, target, and approved
-    context. Reviewers run read-only. This is weaker than the native Claude
+    The brief holds only the persona and standard text, the target path and line
+    range, and approved context paths. The target and context must be inside the
+    workspace. Reviewers run read-only. This is weaker than the native Claude
     adapters, which restrict reviewer tools. Reports must name the tool and
     model, and state any isolation limit that applies.
 *   **No silent substitution**: A failed, timed-out, or empty run is retried
