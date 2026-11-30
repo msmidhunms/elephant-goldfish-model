@@ -188,7 +188,7 @@ Each step is one commit.
 | 9 | `external_goldfish/permissions.py`, `external_goldfish/dispatch.py` | Rules for `agy` runs and Claude Code. |
 | 10 | `external_goldfish/guard.py`, `external_goldfish/dispatch.py` | Restore and report changed control files. |
 | 11 | `external_goldfish/dispatch.py`, `external_goldfish/permissions.py`, `external_goldfish/roster.json`, `external_goldfish/orchestration.md` | Write access, spec approval, code review, permission requests, and project memory. |
-| 12 | `scripts/pack_plugin.py`, `docs/external_goldfish.md` | Runtime packaging and user guide. |
+| 12 | `scripts/pack_plugin.py`, `docs/external_goldfish.md`, `docs/index.md`, `external_goldfish/setup.py` | Runtime packaging, user guide, and hooks that stay harmless if the plugin moves. |
 
 Steps 2 to 5 and 7 to 12 also add or extend tests under `tests/unit/`.
 

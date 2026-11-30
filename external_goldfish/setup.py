@@ -26,6 +26,8 @@ MARKER = "external_goldfish/permissions.py"
 # Event, matcher, and mode of each hook. `UserPromptSubmit` takes no matcher.
 HOOKS = (("UserPromptSubmit", None, "hook"),
          ("PreToolUse", "CronCreate|ScheduleWakeup|SendMessage", "guard"))
+MISSING = ("External Goldfish hooks are inactive: the plugin script has moved. "
+           "Run setup.py install again.")
 # These stop direct attempts. A command written another way can get past them.
 DENY = (
     "Bash(*permissions.py* hook*)",
@@ -49,6 +51,19 @@ def is_ours(handler) -> bool:
   return MARKER in command and command.endswith((" hook", " guard"))
 
 
+def hook_command(workspace: Path, mode: str) -> str:
+  """Return a shell command that does nothing harmful if the plugin moved.
+
+  Python exits with code 2 when a script is missing, and Claude Code treats that
+  code as "block". Without this check, a plugin update that moves the script
+  would block every message and every matched tool call.
+  """
+  script = shlex.quote(str(SCRIPT))
+  run = shlex.join([sys.executable, str(SCRIPT), str(workspace), mode])
+  return (f"[ -f {script} ] || {{ echo {shlex.quote(MISSING)}; exit 0; }}; "
+          f"exec {run}")
+
+
 def change(settings: dict, workspace: Path, install: bool) -> dict:
   """Return the settings with this feature's entries added or removed."""
   result = json.loads(json.dumps(settings))
@@ -61,7 +76,7 @@ def change(settings: dict, workspace: Path, install: bool) -> dict:
         if others or not group["hooks"]:
           groups.append({**group, "hooks": others})
       if install:
-        command = shlex.join([sys.executable, str(SCRIPT), str(workspace), mode])
+        command = hook_command(workspace, mode)
         group = {"hooks": [{"type": "command", "command": command}]}
         groups.append({"matcher": matcher, **group} if matcher else group)
       if groups:

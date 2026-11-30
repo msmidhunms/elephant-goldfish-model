@@ -16,18 +16,30 @@ SHARED = (
     "skills/*/references/*.json", "agents/*.md", "resources/*.md",
     "resources/document_standards/*.md", "docs/index.md", "docs/getting_started.md",
     "docs/harnesses.md", "docs/claude.md", "docs/codex.md", "docs/faq.md",
-    "docs/privacy.md", "docs/releases.md",
+    "docs/privacy.md", "docs/releases.md", "docs/external_goldfish.md",
     "assets/*.svg", "assets/*.png", "docs/assets/*.svg", "docs/assets/*.png",
 )
 HOST = {
     "claude": (".claude-plugin/plugin.json", ".claude-plugin/icon.png",
-               ".claude-plugin/agents/*.md"),
+               ".claude-plugin/agents/*.md", "external_goldfish/*.py",
+               "external_goldfish/roster.json",
+               "external_goldfish/orchestration.md"),
     "openai": (".codex-plugin/plugin.json",),
 }
 SKILLS = (
     "egm-bootstrap", "egm-brainstorm", "egm-draft", "egm-drift-report",
     "egm-lite", "egm-resolve", "egm-review", "egm-review-loop",
 )
+# External Goldfish run only in Claude Code, and its scripts import each other.
+REQUIRED_HOST = {
+    "claude": tuple(
+        f"external_goldfish/{name}" for name in (
+            "dispatch.py", "guard.py", "orchestration.md", "permissions.py",
+            "review.py", "roster.json", "roster.py", "setup.py",
+        )
+    ),
+    "openai": (),
+}
 REQUIRED_SHARED = (
     "plugin.json", "LICENSE", "README.md", "assets/icon.svg",
     "docs/index.md", "docs/getting_started.md", "docs/harnesses.md",
@@ -74,7 +86,7 @@ def build(root: Path, target: str, output: Path) -> tuple[Path, Path]:
         raise ValueError(f"Path outside source: {relative}")
       if path.is_file():
         files.add(relative)
-  for name in REQUIRED_SHARED + (HOST[target][0],):
+  for name in REQUIRED_SHARED + REQUIRED_HOST[target] + (HOST[target][0],):
     if Path(name) not in files:
       raise ValueError(f"Missing required file: {name}")
   manifest = json.loads((root / HOST[target][0]).read_text(encoding="utf-8"))

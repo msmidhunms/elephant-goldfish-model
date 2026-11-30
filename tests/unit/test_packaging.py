@@ -29,8 +29,9 @@ def source(tmp_path: Path) -> Path:
   shutil.copyfile(ROOT / ".github/PULL_REQUEST_TEMPLATE.md",
                   root / ".github/PULL_REQUEST_TEMPLATE.md")
   for name in ("skills", "agents", "resources", "docs", "assets",
-               ".claude-plugin", ".codex-plugin"):
-    shutil.copytree(ROOT / name, root / name)
+               "external_goldfish", ".claude-plugin", ".codex-plugin"):
+    shutil.copytree(ROOT / name, root / name,
+                    ignore=shutil.ignore_patterns("__pycache__"))
   return root
 
 

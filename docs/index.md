@@ -6,6 +6,7 @@
 | --- | --- |
 | [Getting started](getting_started.md) and [FAQ](faq.md) | Installation and everyday use. |
 | [Harnesses](harnesses.md), [Claude](claude.md), and [Codex](codex.md) | Host-specific installation and execution. |
+| [External Goldfish](external_goldfish.md) | Optional models from other vendors, in Claude Code only. |
 | [Design documents](https://github.com/google/elephant-goldfish-model/blob/main/docs/designs/README.md) | Architecture, workflow rationale, and implementation plans. |
 | [Shared runtime resources](../resources/README.md) | Authoritative execution rules and review standards. |
 | [Testing playbook](https://github.com/google/elephant-goldfish-model/blob/main/TESTING.md) | Commands and evidence requirements. |

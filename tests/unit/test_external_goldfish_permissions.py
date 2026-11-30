@@ -5,7 +5,6 @@
 import json
 from pathlib import Path
 import runpy
-import shlex
 import subprocess
 
 import pytest
@@ -219,8 +218,8 @@ def test_guard_leaves_other_calls_alone() -> None:
 
 
 def run_command(command: str, stdin: str) -> subprocess.CompletedProcess:
-  return subprocess.run(shlex.split(command), input=stdin, capture_output=True,
-                        text=True, check=False)
+  return subprocess.run(["sh", "-c", command], input=stdin,
+                        capture_output=True, text=True, check=False)
 
 
 def test_installed_hooks_run_as_commands(opted_in: Path) -> None:
@@ -390,3 +389,17 @@ def test_linked_agy_settings_stay_a_link(workspace: Path) -> None:
   with module["agy_rules"](workspace, "read"):
     assert "command(rm)" in real.read_text()
   assert agy_path().is_symlink() and json.loads(real.read_text()) == {}
+
+
+@pytest.mark.parametrize("mode", ["hook", "guard"])
+def test_a_moved_plugin_does_not_block_claude_code(
+    workspace: Path, monkeypatch, mode: str,
+) -> None:
+  gone = workspace.parent / "old version's folder/external_goldfish/permissions.py"
+  hook_command = setup["hook_command"]
+  monkeypatch.setitem(hook_command.__globals__, "SCRIPT", gone)
+  command = hook_command(workspace, mode)
+  done = run_command(command, json.dumps({"prompt": "hello"}))
+  assert done.returncode == 0 and "inactive" in done.stdout
+  # A later install must still recognize and replace the old entry.
+  assert setup["is_ours"]({"command": command})
