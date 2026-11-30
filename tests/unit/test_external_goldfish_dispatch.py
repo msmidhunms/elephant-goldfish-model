@@ -13,6 +13,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 module = runpy.run_path(str(ROOT / "external_goldfish/dispatch.py"))
 main, run, command = module["main"], module["run"], module["command"]
+dispatch_globals = run.__globals__
 
 # Records each call, then behaves as the test asks.
 FAKE = """#!{python}
@@ -23,6 +24,9 @@ calls = json.loads(log.read_text()) if log.exists() else []
 codex = pathlib.Path(sys.argv[0]).name == "codex"
 calls.append({{"args": args, "stdin": sys.stdin.read(), "cwd": os.getcwd(),
               "keys": sorted(k for k in os.environ if k.endswith("API_KEY"))}})
+settings = pathlib.Path.home() / ".gemini/antigravity-cli/settings.json"
+if settings.exists():
+  calls[-1]["settings"] = json.loads(settings.read_text())
 log.write_text(json.dumps(calls))
 mode = os.environ.get("FAKE_MODE", "ok")
 if mode == "hang":
@@ -45,6 +49,13 @@ GOLDFISH = {
           "access": "read", "expertise": "Reviews"}
     for cli, family in (("codex", "openai"), ("agy", "google"))
 }
+
+
+@pytest.fixture(autouse=True)
+def private_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+  """Keep runs away from the real permission store and agy settings."""
+  monkeypatch.setenv("HOME", str(tmp_path / "home"))
+  return tmp_path / "home"
 
 
 @pytest.fixture
@@ -193,3 +204,86 @@ def test_missing_custom_program_is_not_run(fake) -> None:
                               "argv": ["absent-tool", "{prompt}"]}
   completed, path = run("oss", custom, workspace, "x")
   assert not completed and "absent-tool is not installed" in path.read_text()
+
+
+def saved_rules(workspace: Path) -> None:
+  permissions = dispatch_globals["permissions"]
+  for rule, verb in (("command(npm test)", "allow"),
+                     ("write_file(src)", "allow"),
+                     ("command(docker run)", "deny")):
+    message = permissions.request(workspace, rule, "x")[1]
+    permissions.decide(workspace, message.split()[1].rstrip(":"), verb)
+
+
+def agy_file(home: Path) -> Path:
+  return home / ".gemini/antigravity-cli/settings.json"
+
+
+@pytest.mark.parametrize("mode", ["ok", "fail"])
+def test_agy_gets_rules_only_during_the_run(
+    fake, private_home: Path, monkeypatch, mode: str,
+) -> None:
+  workspace, calls = fake
+  saved_rules(workspace)
+  path = agy_file(private_home)
+  path.parent.mkdir(parents=True)
+  mine = {"model": "x", "permissions": {"allow": ["command(ls)"]}}
+  path.write_text(json.dumps(mine))
+  monkeypatch.setenv("FAKE_MODE", mode)
+  run("agy", GOLDFISH["agy"], workspace, "x")
+  during = calls()[0]["settings"]["permissions"]
+  # A read-only reviewer never receives permission to write.
+  assert during["allow"] == ["command(ls)", "command(npm test)"]
+  assert {"command(rm)", "command(docker run)"} <= set(during["deny"])
+  assert json.loads(path.read_text()) == mine
+
+
+def test_codex_leaves_agy_settings_alone(fake, private_home: Path) -> None:
+  workspace, _ = fake
+  assert run("codex", GOLDFISH["codex"], workspace, "x")[0]
+  assert not agy_file(private_home).exists()
+
+
+def test_new_agy_settings_file_is_removed_again(
+    fake, private_home: Path,
+) -> None:
+  workspace, calls = fake
+  assert run("agy", GOLDFISH["agy"], workspace, "x")[0]
+  assert "command(sudo)" in calls()[0]["settings"]["permissions"]["deny"]
+  assert not agy_file(private_home).exists()
+
+
+def test_unreadable_agy_settings_stop_the_run(
+    fake, private_home: Path,
+) -> None:
+  workspace, calls = fake
+  path = agy_file(private_home)
+  path.parent.mkdir(parents=True)
+  path.write_text("{")
+  completed, record = run("agy", GOLDFISH["agy"], workspace, "x")
+  assert not completed and calls() == []
+  assert "permission rules:" in record.read_text()
+  assert path.read_text() == "{"
+
+
+@pytest.mark.parametrize("cli", ["agy", "custom"])
+def test_damaged_store_stops_the_run(fake, tmp_path: Path, cli: str) -> None:
+  workspace, calls = fake
+  store = dispatch_globals["permissions"].store_path(workspace)
+  store.parent.mkdir(parents=True)
+  store.write_text("{")
+  goldfish = GOLDFISH["agy"] | ({} if cli == "agy" else {
+      "cli": "custom", "tool": "mine",
+      "argv": [str(tmp_path / "bin/agy"), "{prompt}"]})
+  assert not run(cli, goldfish, workspace, "x")[0]
+  assert calls() == []
+
+
+def test_custom_tool_is_told_the_denied_actions(fake, tmp_path: Path) -> None:
+  workspace, calls = fake
+  saved_rules(workspace)
+  custom = GOLDFISH["agy"] | {"cli": "custom", "tool": "mine",
+                              "argv": [str(tmp_path / "bin/agy"), "{prompt}"]}
+  assert run("mine", custom, workspace, "x")[0]
+  prompt = calls()[0]["args"][0]
+  assert "- command(docker run)" in prompt and "- command(rm)" in prompt

@@ -48,6 +48,10 @@ also repeats the same permission questions.
     from loading `AGENTS.md`? Verify it with the installed version.
 *   **`agy` denial text**: The format of a headless denial notice is not
     verified. The Elephant reads the notice until a real sample exists.
+*   **Headless `agy` permissions**: Users report that some `agy` versions do
+    not apply saved `allow` rules in headless runs. Verify `allow` and `deny`
+    with the installed version.
+*   **Claude Code reload**: Does a running session apply changed local settings?
 *   **Read-only mode in `agy`**: Does plan mode block every file write in a
     headless run?
 
@@ -114,10 +118,12 @@ User <-> Elephant (Claude Opus main session)
     scheduling or sending a decision, and deny rules cover direct changes. These
     reduce the risk but cannot prove that the user typed a message. Some
     destructive commands are always denied. Only listed command forms and
-    narrow, unprotected targets can be saved as allowed. Saved rules apply to
-    `agy` for one run at a time and to the Claude Code local settings. Codex
-    keeps its own sandbox. Custom tools receive the denied list as instructions
-    only.
+    narrow, unprotected targets can be saved as allowed. Saved rules are copied
+    to the Claude Code local settings. They are added to the global `agy`
+    settings for one run at a time, so other `agy` sessions see them during that
+    run. A read-only run gets no `write_file` allow. Each tool matches rules in
+    its own way, which can be wider than here. Codex keeps its own sandbox.
+    Custom tools receive the denied list as instructions only.
 *   **Tamper check**: Changes to control files during a run are restored and
     reported. The check runs after the process ends.
 
@@ -166,7 +172,7 @@ Each step is one commit.
 | 8 | `external_goldfish/permissions.py`, `external_goldfish/setup.py` | User-typed decisions and opt-in hook setup. |
 | 9 | `external_goldfish/permissions.py`, `external_goldfish/dispatch.py` | Rules for `agy` runs and Claude Code. |
 | 10 | `external_goldfish/guard.py`, `external_goldfish/dispatch.py` | Restore and report changed control files. |
-| 11 | `external_goldfish/dispatch.py`, `external_goldfish/orchestration.md` | Write access, approval gate, code review, and project memory. |
+| 11 | `external_goldfish/dispatch.py`, `external_goldfish/orchestration.md` | Write access, approval gate, code review, permission requests, and project memory. |
 | 12 | `scripts/pack_plugin.py`, `docs/external_goldfish.md` | Runtime packaging and user guide. |
 
 Steps 2 to 5 and 7 to 12 also add or extend tests under `tests/unit/`.

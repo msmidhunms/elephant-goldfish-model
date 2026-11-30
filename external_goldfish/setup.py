@@ -6,16 +6,20 @@ Usage (run it yourself, in your own terminal):
   python3 setup.py <workspace> install
   python3 setup.py <workspace> remove
 
-It changes only `<workspace>/.claude/settings.local.json` and keeps your other
-settings. Restart Claude Code afterwards, and check the result with `/hooks`.
+In the project, it changes only `.claude/settings.local.json` and keeps your
+other settings. `install` also copies saved permission rules there, and
+`remove` takes them out again. Restart Claude Code afterwards, and check the
+result with `/hooks`.
 """
 
 import json
-import os
 from pathlib import Path
 import shlex
 import sys
-import tempfile
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import permissions as saved  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parent / "permissions.py"
 MARKER = "external_goldfish/permissions.py"
@@ -86,24 +90,17 @@ def apply(workspace: Path, install: bool) -> Path:
     raise SetupError("opt in first: this project has no .egm/roster.json")
   if SCRIPT.parent.name != "external_goldfish":
     raise SetupError("keep these scripts in a folder named external_goldfish")
-  path = root / ".claude" / "settings.local.json"
-  if path.parent.is_symlink() or path.is_symlink():
-    raise SetupError("the settings path is a symbolic link")
-  settings = {}
-  if path.exists():
-    try:
-      settings = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError as error:
-      raise SetupError(f"fix the invalid JSON in {path} first") from error
-    if not isinstance(settings, dict):
-      raise SetupError("the settings file has an unexpected layout")
+  path = saved.claude_settings(root)
+  saved.load(root)  # Stop before any change if the store is damaged.
+  settings = saved.read_settings(path)
   updated = change(settings, root, install)
-  if updated != settings:
-    path.parent.mkdir(exist_ok=True)
-    handle, temporary = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-    with os.fdopen(handle, "w", encoding="utf-8") as file:
-      file.write(json.dumps(updated, indent=2) + "\n")
-    os.replace(temporary, path)
+  if not install:
+    saved.sync_claude(root, remove=True)
+    updated = change(saved.read_settings(path), root, install)
+  if updated != saved.read_settings(path):
+    saved.write_json(path, updated)
+  if install:
+    saved.sync_claude(root)
   return path
 
 
@@ -113,7 +110,7 @@ def main(argv: list) -> int:
     return 2
   try:
     path = apply(Path(argv[0]), argv[1] == "install")
-  except (SetupError, OSError) as error:
+  except (SetupError, saved.PermissionStoreError, OSError) as error:
     print(f"Setup error: {error}", file=sys.stderr)
     return 2
   done = "installed in" if argv[1] == "install" else "removed from"

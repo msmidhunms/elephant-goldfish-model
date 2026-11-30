@@ -14,6 +14,13 @@ PERSONAS, brief, check = module["PERSONAS"], module["brief"], module["check"]
 main, dispatch = module["main"], module["dispatch"]
 
 
+@pytest.fixture(autouse=True)
+def private_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+  """Keep runs away from the real permission store and agy settings."""
+  monkeypatch.setenv("HOME", str(tmp_path / "home"))
+  return tmp_path / "home"
+
+
 @pytest.fixture
 def workspace(tmp_path: Path) -> Path:
   root = (tmp_path / "workspace").resolve()

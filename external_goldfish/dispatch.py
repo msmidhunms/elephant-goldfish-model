@@ -10,6 +10,7 @@ Exit code 0 means a report was written, 1 means the Goldfish was not run, and
 2 means the request or roster is invalid.
 """
 
+import contextlib
 import os
 from pathlib import Path
 import shutil
@@ -21,6 +22,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import permissions  # noqa: E402
 import roster as rosters  # noqa: E402
 
 TIMEOUT_SECONDS = 30 * 60
@@ -32,10 +34,12 @@ LIMITS = {
     "codex": "Read-only uses the Codex sandbox. Skipping AGENTS.md is not "
              "verified.",
     "agy": "Read-only relies on plan mode, which is not verified to block "
-           "writes. Skipping instruction files is not verified.",
-    "custom": "Read-only is only a label, which the dispatcher does not "
-              "enforce. A new session and skipped instruction files depend on "
-              "the configured command.",
+           "writes. Skipping instruction files is not verified. Saved "
+           "permission rules are added for this run, but whether headless agy "
+           "applies them is not verified.",
+    "custom": "Read-only and denied actions are only instructions, which the "
+              "dispatcher does not enforce. A new session and skipped "
+              "instruction files depend on the configured command.",
 }
 BRIEF_RULES = """
 You start with no earlier conversation. Use only this brief and the files it
@@ -126,19 +130,30 @@ def run(name: str, goldfish: dict, workspace: Path, brief: str,
     ignore.write_text("*\n", encoding="utf-8")
   prompt = f"{brief.strip()}\n{BRIEF_RULES}"
   custom = goldfish["cli"] == "custom"
+  rules = contextlib.nullcontext()
   program = goldfish["argv"][0] if custom else goldfish["cli"]
-  failures = []
+  failures, report, err = [], "", ""
   if not shutil.which(program):
     failures.append(f"{program} is not installed or not on PATH")
-    report, err = "", ""
   else:
-    for _ in range(ATTEMPTS):
-      report, reason, err = attempt(goldfish, workspace, prompt, timeout)
-      reason = reason or check(report)
-      if not reason:
-        break
-      failures.append(reason)
-      report = ""
+    try:
+      if custom:
+        denied = "\n".join(f"- {r}" for r in permissions.effective(workspace)[1])
+        prompt += f"Never do any of these denied actions:\n{denied}\n"
+      elif goldfish["cli"] == "agy":
+        rules = permissions.agy_rules(workspace, goldfish["access"])
+      with rules:
+        for _ in range(ATTEMPTS):
+          report, reason, err = attempt(goldfish, workspace, prompt, timeout)
+          reason = reason or check(report)
+          if not reason:
+            break
+          failures.append(reason)
+          report = ""
+    except (permissions.PermissionStoreError, OSError) as error:
+      # Without the saved denials, do not run. A report that already exists is
+      # kept, and the error says that cleanup may be needed.
+      failures.append(f"permission rules: {error}")
   completed = bool(report)
   lines = [
       f"# External Goldfish: {name}", "",

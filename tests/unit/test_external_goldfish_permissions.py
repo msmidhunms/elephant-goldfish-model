@@ -287,3 +287,106 @@ def test_setup_needs_opt_in_and_rejects_links(workspace: Path, capsys) -> None:
   assert setup["main"]([str(workspace), "install"]) == 2
   assert "symbolic link" in capsys.readouterr().err
   assert not (workspace.parent / "settings.local.json").exists()
+
+
+def local_settings(workspace: Path) -> dict:
+  path = workspace / ".claude/settings.local.json"
+  return json.loads(path.read_text())["permissions"]
+
+
+@pytest.mark.parametrize("rule, expected", [
+    ("command(npm test)", ["Bash(npm test *)"]),
+    ("read_url(docs.python.org)", ["WebFetch(domain:docs.python.org)"]),
+    ("mcp(linter/check)", ["mcp__linter__check"]),
+    ("write_file(src/)", ["Edit(/src)", "Edit(/src/**)"]),
+    ("read_file(/etc/hosts)", ["Read(//etc/hosts)", "Read(//etc/hosts/**)"]),
+    ("read_file(~/notes)", ["Read(~/notes)", "Read(~/notes/**)"]),
+])
+def test_claude_code_rule_translation(rule: str, expected: list) -> None:
+  assert module["claude_rules"](rule) == expected
+
+
+def test_decisions_reach_claude_code_and_can_be_forgotten(
+    opted_in: Path,
+) -> None:
+  path = opted_in / ".claude/settings.local.json"
+  path.parent.mkdir()
+  path.write_text(json.dumps({"permissions": {"allow": ["Bash(npm test *)"]}}))
+  request(opted_in, "command(pytest)", "x")
+  hook(opted_in, {"prompt": "allow p1 p3"})
+  hook(opted_in, {"prompt": "deny p2"})
+  rules = local_settings(opted_in)
+  assert rules["allow"] == ["Bash(npm test *)", "Bash(pytest *)"]
+  assert {"Bash(git diff *)", "Bash(git push *)"} <= set(rules["deny"])
+  hook(opted_in, {"prompt": "forget p1 p2 p3"})
+  rules = local_settings(opted_in)
+  # The rule that the user added stays. Fixed denials stay too.
+  assert rules["allow"] == ["Bash(npm test *)"]
+  assert "Bash(git diff *)" not in rules["deny"]
+  assert "Bash(rm *)" in rules["deny"]
+
+
+def test_hook_reports_when_claude_code_is_not_updated(opted_in: Path) -> None:
+  path = opted_in / ".claude/settings.local.json"
+  path.parent.mkdir()
+  path.write_text("{")
+  output = hook(opted_in, {"prompt": "allow p1"})
+  assert "p1: allow saved" in output and "NOT updated" in output
+  assert path.read_text() == "{"
+
+
+def test_a_saved_allow_is_checked_again(opted_in: Path) -> None:
+  request(opted_in, "write_file(build)", "x")
+  decide(opted_in, "p3", "allow")
+  assert "write_file(build)" in module["effective"](opted_in)[0]
+  (opted_in / "build").symlink_to(opted_in / ".git")
+  assert "write_file(build)" not in module["effective"](opted_in)[0]
+
+
+def test_setup_installs_and_removes_saved_rules(opted_in: Path) -> None:
+  decide(opted_in, "p1", "allow")
+  path = setup["apply"](opted_in, True)
+  once = path.read_text()
+  setup["apply"](opted_in, True)
+  assert path.read_text() == once
+  assert local_settings(opted_in)["allow"] == ["Bash(npm test *)"]
+  setup["apply"](opted_in, False)
+  assert json.loads(path.read_text()) == {}
+
+
+def agy_path() -> Path:
+  return Path.home() / ".gemini/antigravity-cli/settings.json"
+
+
+def test_leftover_agy_rules_are_removed_and_other_changes_kept(
+    workspace: Path, capsys,
+) -> None:
+  path = agy_path()
+  path.parent.mkdir(parents=True)
+  path.write_text(json.dumps({"permissions": {"deny": ["command(sudo)"]}}))
+  path.chmod(0o640)
+  # Enter without leaving, as if the process had been killed.
+  stopped = module["agy_rules"](workspace, "read")
+  stopped.__enter__()
+  changed = json.loads(path.read_text())
+  changed["model"] = "changed during the run"
+  changed["permissions"]["allow"].append("command(mine)")
+  path.write_text(json.dumps(changed))
+  # A killed process releases its lock. A new lock file stands in for that here.
+  (Path.home() / ".egm/agy/lock").unlink()
+  assert main([str(workspace), "restore-agy"]) == 0
+  assert json.loads(path.read_text()) == {
+      "model": "changed during the run",
+      "permissions": {"deny": ["command(sudo)"], "allow": ["command(mine)"]},
+  }
+  assert path.stat().st_mode & 0o777 == 0o640
+
+
+def test_linked_agy_settings_stay_a_link(workspace: Path) -> None:
+  real = workspace.parent / "dotfiles.json"
+  real.write_text("{}")
+  agy_path().parent.mkdir(parents=True)
+  agy_path().symlink_to(real)
+  with module["agy_rules"](workspace, "read"):
+    assert "command(rm)" in real.read_text()
+  assert agy_path().is_symlink() and json.loads(real.read_text()) == {}

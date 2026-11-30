@@ -12,6 +12,7 @@ Usage:
   python3 permissions.py <workspace> list
   python3 permissions.py <workspace> hook   (Claude Code UserPromptSubmit)
   python3 permissions.py <workspace> guard  (Claude Code PreToolUse)
+  python3 permissions.py <workspace> restore-agy
 
 `request` and `list` cannot record a decision. `hook` records one when the whole
 submitted message is `allow p1`, `deny p1 p2`, or `forget p1`. Claude Code also
@@ -19,6 +20,13 @@ runs that hook for some messages that nobody typed, so `guard` stops tools from
 scheduling or sending such a message. Neither is a security boundary: a process
 with your file access can change the store, which is in `~/.egm/permissions/`.
 Run `setup.py` to turn the hooks on.
+
+Saved rules are copied to the workspace's Claude Code local settings. For one
+`agy` run at a time, they are also added to the global `agy` settings and then
+removed, so other `agy` sessions see them during that run. If a stopped run left
+them behind, the next run or `restore-agy` removes them. Claude Code and `agy`
+match rules in their own way, which can be wider than the matching here: an
+allowed folder includes everything in it.
 """
 
 import contextlib
@@ -252,6 +260,171 @@ def listing(workspace: Path) -> str:
   return "\n".join(lines)
 
 
+def effective(workspace: Path) -> tuple[list, list]:
+  """Return the (allow, deny) rules that other tools should receive."""
+  allow, deny = [], list(FIXED_DENIES)
+  for rule, entry in load(workspace)["rules"].items():
+    if entry["state"] == "deny":
+      deny.append(rule)
+    # Check again, in case the rules or the folder changed after the decision.
+    elif entry["state"] == "allow" and not problem(rule, workspace):
+      allow.append(rule)
+  return allow, list(dict.fromkeys(deny))
+
+
+def read_settings(path: Path) -> dict:
+  """Read another tool's JSON settings. A missing file has no settings."""
+  if not path.exists():
+    return {}
+  try:
+    settings = json.loads(path.read_text(encoding="utf-8"))
+    permissions = settings.get("permissions", {})
+    assert all(isinstance(permissions.get(k, []), list)
+               for k in ("allow", "deny"))
+  except (ValueError, AttributeError, AssertionError) as error:
+    raise PermissionStoreError(
+        f"fix the invalid JSON or layout in {path} first") from error
+  return settings
+
+
+def write_json(path: Path, data: dict) -> None:
+  """Replace a JSON file in one step, keeping the mode of an existing one."""
+  path.parent.mkdir(parents=True, exist_ok=True)
+  mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
+  handle, temporary = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+  with os.fdopen(handle, "w", encoding="utf-8") as file:
+    file.write(json.dumps(data, indent=2) + "\n")
+  os.chmod(temporary, mode)
+  os.replace(temporary, path)
+
+
+def claude_rules(rule: str) -> list:
+  """Translate one rule to Claude Code permission rules."""
+  kind, target = parse(rule)
+  if kind == "command":
+    return [f"Bash({target} *)"]  # This also matches the command alone.
+  if kind == "read_url":
+    return [f"WebFetch(domain:{target})"]
+  if kind == "mcp":
+    return ["mcp__" + target.replace("/", "__")]
+  tool = "Read" if kind == "read_file" else "Edit"
+  if not target.startswith("~/"):
+    # `/path` starts at the project. `//path` starts at the filesystem root.
+    target = f"/{target}" if target.startswith("/") else f"/{target.rstrip('/')}"
+  return [f"{tool}({target})", f"{tool}({target}/**)"]
+
+
+def claude_settings(workspace: Path) -> Path:
+  path = workspace.resolve() / ".claude" / "settings.local.json"
+  if path.parent.is_symlink() or path.is_symlink():
+    raise PermissionStoreError("the settings path is a symbolic link")
+  return path
+
+
+def sync_claude(workspace: Path, remove: bool = False) -> None:
+  """Copy saved rules to Claude Code. Rules that you added stay untouched."""
+  path = claude_settings(workspace)
+  with update(workspace) as data:
+    allow, deny = ([], []) if remove else effective(workspace)
+    wanted = {"allow": allow, "deny": deny}
+    settings = read_settings(path)
+    before = json.dumps(settings)
+    permissions = settings.get("permissions", {})
+    owned = data.get("claude", {})
+    for key, rules in wanted.items():
+      current = [r for r in permissions.get(key, []) if r not in owned.get(key, [])]
+      new = [c for rule in rules for c in claude_rules(rule)]
+      added = [r for r in dict.fromkeys(new) if r not in current]
+      owned[key] = added
+      if current or added:
+        permissions[key] = current + added
+      else:
+        permissions.pop(key, None)
+    if permissions:
+      settings["permissions"] = permissions
+    else:
+      settings.pop("permissions", None)
+    data["claude"] = owned
+    if json.dumps(settings) != before:
+      write_json(path, settings)
+
+
+def agy_settings() -> Path:
+  # Follow a link, so that a linked settings file stays a link.
+  return (Path.home() / ".gemini/antigravity-cli/settings.json").resolve()
+
+
+@contextlib.contextmanager
+def agy_lock():
+  folder = Path.home() / ".egm" / "agy"
+  folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+  with open(folder / "lock", "w", encoding="utf-8") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    yield folder / "added.json"
+
+
+def _remove_added(journal: Path) -> None:
+  """Remove only the recorded rules, so that other changes are kept."""
+  if not journal.exists():
+    return
+  try:
+    record = json.loads(journal.read_text(encoding="utf-8"))
+    path, added = Path(record["path"]), record["added"]
+    new_keys, created = record["new_keys"], record["created"]
+  except (ValueError, KeyError, TypeError) as error:
+    raise PermissionStoreError(f"damaged agy record: {journal}") from error
+  if path.exists():
+    settings = read_settings(path)
+    permissions = settings.get("permissions", {})
+    for key, rules in added.items():
+      if key in permissions:
+        permissions[key] = [r for r in permissions[key] if r not in rules]
+    for key in new_keys:
+      holder = settings if key == "permissions" else permissions
+      if not holder.get(key):
+        holder.pop(key, None)
+    if created and not settings:
+      path.unlink()
+    else:
+      write_json(path, settings)
+  journal.unlink()
+
+
+def restore_agy() -> None:
+  with agy_lock() as journal:
+    _remove_added(journal)
+
+
+@contextlib.contextmanager
+def agy_rules(workspace: Path, access: str):
+  """Add saved rules to the global agy settings while one run is active."""
+  allow, deny = effective(workspace)
+  if access != "write":
+    allow = [r for r in allow if not r.startswith("write_file(")]
+  with agy_lock() as journal:
+    _remove_added(journal)  # Left behind if an earlier run was killed.
+    path = agy_settings()
+    created = not path.exists()
+    settings = read_settings(path)
+    new_keys = [] if "permissions" in settings else ["permissions"]
+    permissions = settings.setdefault("permissions", {})
+    added = {}
+    for key, rules in (("deny", deny), ("allow", allow)):
+      if key not in permissions:
+        new_keys.insert(0, key)
+      current = permissions.setdefault(key, [])
+      added[key] = [r for r in rules if r not in current]
+      current += added[key]
+    # Write the record first, so that a crash cannot hide what was added.
+    write_json(journal, {"path": str(path), "added": added,
+                         "new_keys": new_keys, "created": created})
+    try:
+      write_json(path, settings)
+      yield
+    finally:
+      _remove_added(journal)
+
+
 def strings(value):
   if isinstance(value, str):
     yield value
@@ -271,8 +444,14 @@ def hook(workspace: Path, event: dict) -> str:
     return ""
   verb = match.group(1).lower()
   ids = dict.fromkeys(re.findall(r"p\d+", match.group(2).lower()))
-  return "\n".join(["External Goldfish permissions:"]
-                   + [decide(workspace, i, verb) for i in ids])
+  lines = ["External Goldfish permissions:"]
+  lines += [decide(workspace, i, verb) for i in ids]
+  try:
+    sync_claude(workspace)
+  except (PermissionStoreError, OSError) as error:
+    lines.append("Claude Code settings were NOT updated, so they may still hold "
+                 f"old rules: {error}")
+  return "\n".join(lines)
 
 
 def guard(event: dict) -> str:
@@ -309,6 +488,14 @@ def run_hook(workspace: Path, mode: str) -> int:
 def main(argv: list) -> int:
   if len(argv) == 2 and argv[1] in ("hook", "guard"):
     return run_hook(Path(argv[0]), argv[1])
+  if len(argv) == 2 and argv[1] == "restore-agy":
+    try:
+      restore_agy()
+    except (PermissionStoreError, OSError) as error:
+      print(f"Permission error: {error}", file=sys.stderr)
+      return 2
+    print("No temporary agy rules remain.")
+    return 0
   asked = len(argv) == 4 and argv[1] == "request"
   if not asked and not (len(argv) == 2 and argv[1] == "list"):
     print(__doc__, file=sys.stderr)
