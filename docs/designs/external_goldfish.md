@@ -1,0 +1,167 @@
+# External Goldfish: Cross-Vendor Reviewers and Workers
+
+*   **Author:** [@msmidhunms](https://github.com/msmidhunms)
+*   **Status:** Draft
+*   **Date:** 2026-11-30
+
+--------------------------------------------------------------------------------
+
+## Overview
+
+This opt-in feature lets the Elephant, a Claude Opus main session in Claude
+Code, send Goldfish tasks to models from other vendors. It runs each Goldfish
+through a command-line tool: Codex CLI, Antigravity CLI (`agy`), or a tool the
+user configures for open-source models. The user talks only to the main session.
+
+## The Problem
+
+EGM spawns Goldfish with the host's own subagent tool, so a Claude Code session
+gets Claude reviewers. Users who pay for several model subscriptions cannot
+choose a model for each reviewer by its strengths. Running other tools by hand
+also repeats the same permission questions.
+
+## Goals
+
+*   A roster names each external model, its strengths, and its access level.
+*   The Elephant picks a Goldfish from the roster for each task.
+*   External Goldfish can run EGM reviewer personas on a design document.
+*   After the user approves a reviewed design, external Goldfish can implement
+    it. A model from a different family reviews the code.
+*   Runs use each tool's saved subscription login.
+*   Allow and deny decisions are saved per project and asked once.
+*   Without a project opt-in, EGM behaves as it does today.
+
+## Non-Goals
+
+*   Changing reviewer personas or document standards.
+*   Billing through vendor API keys.
+*   Native Windows support. The permission store uses POSIX file locks.
+*   Acting as a security sandbox. Use a container or VM for untrusted code.
+*   Automatic commit, push, or deployment.
+
+## Open Questions
+
+*   **Instruction files in `agy`**: Can a run skip workspace instruction files?
+    Until this is verified, an `agy` review must state that its context
+    isolation is not verified.
+*   **Instruction files in Codex**: Which setting reliably stops `codex exec`
+    from loading `AGENTS.md`? Verify it with the installed version.
+*   **`agy` denial text**: The format of a headless denial notice is not
+    verified. The Elephant reads the notice until a real sample exists.
+*   **Read-only mode in `agy`**: Does plan mode block every file write in a
+    headless run?
+
+## Critical User Journeys (CUJs)
+
+### CUJ 1: Cross-vendor design review
+
+*   **Given**: A design document and a project that opted in.
+*   **When**: The user runs a design review.
+*   **Then**: Each external reviewer starts a fresh session with its persona,
+    the document, and approved context. A reviewer that cannot run is recorded
+    as `not run`.
+
+### CUJ 2: Implementation after approval
+
+*   **Given**: The user approved the reviewed design.
+*   **When**: The user asks the main session to implement it.
+*   **Then**: One writing Goldfish works at a time. The Elephant checks the diff
+    and tests, and another model family reviews the code.
+
+### CUJ 3: A permission is asked once
+
+*   **Given**: A tool blocks an action that has no saved decision.
+*   **When**: The user types `allow p1` or `deny p1`.
+*   **Then**: The decision is saved for the project, and the same rule is not
+    asked again.
+
+## Technical Plan (Architecture)
+
+```text
+User <-> Elephant (Claude Opus main session)
+              |-- native EGM Goldfish (host subagents, unchanged)
+              |-- dispatcher --> codex exec | agy -p | custom CLI
+                      |-- roster              (model, strengths, access)
+                      |-- permission store    (outside the workspace)
+                      |-- <workspace>/.egm/   (roster override, tasks, runs)
+```
+
+*   **Opt-in**: The feature is active only when the workspace has
+    `.egm/roster.json`.
+*   **Location**: The code lives in `external_goldfish/` at the plugin root. It
+    takes the workspace as an argument. In an installed plugin, the code is
+    outside the workspace that a writing Goldfish can change.
+*   **Isolation**: Each review is a new process with no resumed conversation.
+    The brief holds only the persona path, standard, target, and approved
+    context. Reviewers run read-only. This is weaker than the native Claude
+    adapters, which restrict reviewer tools. Reports must name the tool and
+    model, and state any isolation limit that applies.
+*   **No silent substitution**: A failed, timed-out, or empty run is retried
+    once, then recorded as `not run`. The Elephant does not replace it with its
+    own review.
+*   **Permissions**: Only a message typed by the user records a decision, through
+    a Claude Code `UserPromptSubmit` hook. Destructive commands are always
+    denied. Broad rules cannot be saved as allowed. Saved rules apply to `agy`
+    for one run at a time and to the Claude Code local settings. Codex keeps its
+    own sandbox. Custom tools receive the denied list as instructions only.
+*   **Tamper check**: Changes to control files during a run are restored and
+    reported. The check runs after the process ends.
+
+## Alternatives Considered
+
+### Alternative A: Host subagents only
+
+*   **Pros**: Native tool restrictions and no extra setup.
+*   **Cons**: Models are limited to what the host offers.
+*   **Reason for Rejection**: Rejected by author: it does not meet the
+    cross-vendor goal.
+
+### Alternative B: An API gateway for all models
+
+*   **Pros**: One interface for every model.
+*   **Cons**: Usually needs API keys and billing for each use.
+*   **Reason for Rejection**: Rejected by author: the intended setup uses
+    subscription logins.
+
+--------------------------------------------------------------------------------
+
+## Non-Functional Requirements
+
+*   **Privacy**: The target document, referenced files, and any file a Goldfish
+    reads can be sent to that model's provider. The user guide must say this.
+*   **Security**: A saved `allow` for a test command also runs whatever the
+    project's test code contains. Command matching can be bypassed.
+*   **Rollback**: Remove `.egm/roster.json` to return to native EGM. Remove the
+    permission hook from the project settings if it was added.
+
+--------------------------------------------------------------------------------
+
+## Detailed Implementation Plan
+
+Each step is one commit.
+
+| Step | Target files | Change |
+| :--- | :----------- | :----- |
+| 1 | `docs/designs/external_goldfish.md`, `docs/designs/README.md` | This design and its index row. |
+| 2 | `external_goldfish/roster.json`, `external_goldfish/roster.py` | Roster, project override, and validation. |
+| 3 | `external_goldfish/dispatch.py` | Read-only Codex and `agy` runs and failure reports. |
+| 4 | `external_goldfish/dispatch.py`, `external_goldfish/roster.py` | Local and custom open-source tools. |
+| 5 | `external_goldfish/review.py` | Persona review briefs and `not run` records. |
+| 6 | `skills/egm-review/SKILL.md`, `skills/egm-review-loop/SKILL.md`, `resources/execution_instructions.md` | Opt-in routing to external reviewers. |
+| 7 | `external_goldfish/permissions.py` | Saved decisions, fixed denies, and rule validation. |
+| 8 | `external_goldfish/permissions.py`, `external_goldfish/setup.py` | User-typed decisions and opt-in hook setup. |
+| 9 | `external_goldfish/permissions.py`, `external_goldfish/dispatch.py` | Rules for `agy` runs and Claude Code. |
+| 10 | `external_goldfish/guard.py`, `external_goldfish/dispatch.py` | Restore and report changed control files. |
+| 11 | `external_goldfish/dispatch.py`, `external_goldfish/orchestration.md` | Write access, approval gate, code review, and project memory. |
+| 12 | `scripts/pack_plugin.py`, `docs/external_goldfish.md` | Runtime packaging and user guide. |
+
+Steps 2 to 5 and 7 to 12 also add or extend tests under `tests/unit/`.
+
+### Verification Plan
+
+*   **Unit Tests**: `pytest`. Tool runs use fake command-line programs.
+*   **Static Analysis & Linting**: `ruff check external_goldfish tests/unit`.
+*   **E2E/Integration**: The author runs each real tool by hand and records the
+    version and result. Write `not run` for any check that was not run. This
+    includes fresh context, read-only access, a blocked action, and a typed
+    permission decision.
