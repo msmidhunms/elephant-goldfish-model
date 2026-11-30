@@ -10,9 +10,15 @@ This limits mistakes. It is not a security sandbox.
 Usage:
   python3 permissions.py <workspace> request <rule> <reason>
   python3 permissions.py <workspace> list
+  python3 permissions.py <workspace> hook   (Claude Code UserPromptSubmit)
+  python3 permissions.py <workspace> guard  (Claude Code PreToolUse)
 
-This command line cannot record a decision. The store is in
-`~/.egm/permissions/`, outside the workspace.
+`request` and `list` cannot record a decision. `hook` records one when the whole
+submitted message is `allow p1`, `deny p1 p2`, or `forget p1`. Claude Code also
+runs that hook for some messages that nobody typed, so `guard` stops tools from
+scheduling or sending such a message. Neither is a security boundary: a process
+with your file access can change the store, which is in `~/.egm/permissions/`.
+Run `setup.py` to turn the hooks on.
 """
 
 import contextlib
@@ -27,6 +33,7 @@ import tempfile
 
 RULE = re.compile(r"(command|read_file|write_file|read_url|mcp)\((.+)\)")
 MAX_LENGTH = 200
+DECISION = re.compile(r"(allow|deny|forget)((?:[\s,]+p\d+)+)", re.IGNORECASE)
 
 # Always denied.
 FIXED_DENIES = ("command(sudo)", "command(rm)", "command(git push)",
@@ -245,7 +252,63 @@ def listing(workspace: Path) -> str:
   return "\n".join(lines)
 
 
+def strings(value):
+  if isinstance(value, str):
+    yield value
+  elif isinstance(value, (dict, list)):
+    for item in value.values() if isinstance(value, dict) else value:
+      yield from strings(item)
+
+
+def hook(workspace: Path, event: dict) -> str:
+  """Record a decision if the whole message is one. Return text for Claude."""
+  prompt = event.get("prompt")
+  match = DECISION.fullmatch(prompt.strip()) if isinstance(prompt, str) else None
+  # `agent_id` means that the hook is running inside a subagent.
+  if not match or "agent_id" in event:
+    return ""
+  if not (workspace / ".egm" / "roster.json").is_file():
+    return ""
+  verb = match.group(1).lower()
+  ids = dict.fromkeys(re.findall(r"p\d+", match.group(2).lower()))
+  return "\n".join(["External Goldfish permissions:"]
+                   + [decide(workspace, i, verb) for i in ids])
+
+
+def guard(event: dict) -> str:
+  """Return why a tool call must be blocked, or "" to leave it alone."""
+  if any(DECISION.fullmatch(s.strip()) for s in strings(event.get("tool_input"))):
+    return ("Blocked: only the user may send a permission decision. Do not "
+            "schedule or send one.")
+  return ""
+
+
+def run_hook(workspace: Path, mode: str) -> int:
+  try:
+    event = json.load(sys.stdin)
+    if not isinstance(event, dict):
+      raise ValueError("the hook input is not an object")
+    if mode == "guard":
+      reason = guard(event)
+      if reason:
+        print(reason, file=sys.stderr)
+        return 2  # Exit code 2 blocks the tool call.
+      return 0
+    output = hook(workspace, event)
+    if output:
+      print(output)
+  except (ValueError, OSError, RecursionError) as error:
+    if mode == "guard":
+      print(f"Blocked: the permission guard failed: {error}", file=sys.stderr)
+      return 2
+    # Do not block the user's message. Say that nothing was recorded.
+    print(f"External Goldfish permissions: NOT recorded: {error}")
+  return 0
+
+
 def main(argv: list) -> int:
+  if len(argv) == 2 and argv[1] in ("hook", "guard"):
+    return run_hook(Path(argv[0]), argv[1])
   asked = len(argv) == 4 and argv[1] == "request"
   if not asked and not (len(argv) == 2 and argv[1] == "list"):
     print(__doc__, file=sys.stderr)

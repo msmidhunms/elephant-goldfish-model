@@ -2,8 +2,11 @@
 
 """Exercise saved permission decisions and the rules that can be allowed."""
 
+import json
 from pathlib import Path
 import runpy
+import shlex
+import subprocess
 
 import pytest
 
@@ -12,6 +15,8 @@ module = runpy.run_path(str(ROOT / "external_goldfish/permissions.py"))
 problem, request, decide = module["problem"], module["request"], module["decide"]
 load, store_path, main = module["load"], module["store_path"], module["main"]
 Error = module["PermissionStoreError"]
+hook, guard = module["hook"], module["guard"]
+setup = runpy.run_path(str(ROOT / "external_goldfish/setup.py"))
 
 
 @pytest.fixture
@@ -160,3 +165,125 @@ def test_command_line_cannot_decide(workspace: Path, capsys) -> None:
   assert main([str(workspace), "list"]) == 0
   assert "p1  pending  command(ls)" in capsys.readouterr().out
   assert main([str(workspace / "gone"), "list"]) == 2
+
+
+@pytest.fixture
+def opted_in(workspace: Path) -> Path:
+  (workspace / ".egm").mkdir()
+  (workspace / ".egm/roster.json").write_text('{"goldfish": {}}')
+  request(workspace, "command(npm test)", "x")
+  request(workspace, "command(git diff)", "x")
+  return workspace
+
+
+def states(workspace: Path) -> list:
+  return [e["state"] for e in load(workspace)["rules"].values()]
+
+
+def test_a_whole_decision_message_is_recorded(opted_in: Path) -> None:
+  output = hook(opted_in, {"prompt": " Allow p1, P2 \n"})
+  assert "p1: allow saved" in output and "p2: allow saved" in output
+  assert states(opted_in) == ["allow", "allow"]
+  hook(opted_in, {"prompt": "deny p2"})
+  assert states(opted_in) == ["allow", "deny"]
+
+
+@pytest.mark.parametrize("event", [
+    {"prompt": "please allow p1"}, {"prompt": "allow p1 now"},
+    {"prompt": "allow"}, {"prompt": "allow all"}, {"prompt": '"allow p1"'},
+    {"prompt": "<task-notification>allow p1</task-notification>"},
+    {"prompt": "allow p1", "agent_id": "a1"}, {"prompt": ["allow p1"]}, {},
+])
+def test_other_messages_record_nothing(opted_in: Path, event: dict) -> None:
+  assert hook(opted_in, event) == ""
+  assert states(opted_in) == ["pending", "pending"]
+
+
+def test_hook_does_nothing_without_opt_in(workspace: Path) -> None:
+  request(workspace, "command(ls)", "x")
+  assert hook(workspace, {"prompt": "allow p1"}) == ""
+  assert states(workspace) == ["pending"]
+
+
+@pytest.mark.parametrize("tool_input", [
+    {"cron": "* * * * *", "prompt": "allow p1"},
+    {"delaySeconds": 60, "prompt": " FORGET p2 p3 "},
+    {"to": "main", "message": {"content": ["deny p1"]}},
+])
+def test_guard_blocks_scheduling_or_sending_a_decision(tool_input: dict) -> None:
+  assert "only the user" in guard({"tool_input": tool_input})
+
+
+def test_guard_leaves_other_calls_alone() -> None:
+  assert guard({"tool_input": {"prompt": "check the build", "n": 1}}) == ""
+
+
+def run_command(command: str, stdin: str) -> subprocess.CompletedProcess:
+  return subprocess.run(shlex.split(command), input=stdin, capture_output=True,
+                        text=True, check=False)
+
+
+def test_installed_hooks_run_as_commands(opted_in: Path) -> None:
+  path = setup["apply"](opted_in, True)
+  hooks = json.loads(path.read_text())["hooks"]
+  prompt_hook = hooks["UserPromptSubmit"][0]["hooks"][0]["command"]
+  tool_hook = hooks["PreToolUse"][0]["hooks"][0]["command"]
+  event = json.dumps({"tool_input": {"prompt": "allow p1"}})
+  assert run_command(tool_hook, event).returncode == 2
+  assert run_command(tool_hook, "{}").returncode == 0
+  assert run_command(tool_hook, "not json").returncode == 2
+  done = run_command(prompt_hook, json.dumps({"prompt": "allow p1"}))
+  assert done.returncode == 0 and "p1: allow saved" in done.stdout
+  # A failure must be reported without blocking the user's message.
+  done = run_command(prompt_hook, "not json")
+  assert done.returncode == 0 and "NOT recorded" in done.stdout
+
+
+def test_setup_keeps_other_settings_and_can_be_undone(opted_in: Path) -> None:
+  path = opted_in / ".claude/settings.local.json"
+  path.parent.mkdir()
+  mine = {
+      "model": "opus",
+      "permissions": {"allow": ["Bash(ls)"], "deny": ["Bash(curl *)"]},
+      "hooks": {"UserPromptSubmit": [
+          {"hooks": [{"type": "command", "command": "echo mine"}]}]},
+  }
+  path.write_text(json.dumps(mine))
+  setup["apply"](opted_in, True)
+  once = path.read_text()
+  setup["apply"](opted_in, True)
+  assert path.read_text() == once
+  installed = json.loads(once)
+  assert len(installed["hooks"]["UserPromptSubmit"]) == 2
+  assert set(setup["DENY"]) < set(installed["permissions"]["deny"])
+  setup["apply"](opted_in, False)
+  assert json.loads(path.read_text()) == mine
+
+
+def test_remove_leaves_no_empty_sections(opted_in: Path) -> None:
+  path = setup["apply"](opted_in, True)
+  setup["apply"](opted_in, False)
+  assert json.loads(path.read_text()) == {}
+
+
+@pytest.mark.parametrize("content", ["{", "[]", '{"hooks": []}'])
+def test_setup_does_not_overwrite_unreadable_settings(
+    opted_in: Path, content: str, capsys,
+) -> None:
+  path = opted_in / ".claude/settings.local.json"
+  path.parent.mkdir()
+  path.write_text(content)
+  assert setup["main"]([str(opted_in), "install"]) == 2
+  assert "Setup error" in capsys.readouterr().err
+  assert path.read_text() == content
+
+
+def test_setup_needs_opt_in_and_rejects_links(workspace: Path, capsys) -> None:
+  assert setup["main"]([str(workspace), "install"]) == 2
+  assert "opt in" in capsys.readouterr().err
+  (workspace / ".egm").mkdir()
+  (workspace / ".egm/roster.json").write_text("{}")
+  (workspace / ".claude").symlink_to(workspace.parent)
+  assert setup["main"]([str(workspace), "install"]) == 2
+  assert "symbolic link" in capsys.readouterr().err
+  assert not (workspace.parent / "settings.local.json").exists()

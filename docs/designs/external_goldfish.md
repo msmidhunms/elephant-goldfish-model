@@ -106,12 +106,18 @@ User <-> Elephant (Claude Opus main session)
 *   **No silent substitution**: A failed, timed-out, or empty run is retried
     once, then recorded as `not run`. The Elephant does not replace it with its
     own review.
-*   **Permissions**: Only a message typed by the user records a decision, through
-    a Claude Code `UserPromptSubmit` hook. Some destructive commands are
-    always denied. Only listed command forms and narrow, unprotected targets can
-    be saved as allowed. Saved rules apply to `agy`
-    for one run at a time and to the Claude Code local settings. Codex keeps its
-    own sandbox. Custom tools receive the denied list as instructions only.
+*   **Permissions**: A Claude Code `UserPromptSubmit` hook records a decision
+    when the whole submitted message is one. The user turns it on with
+    `setup.py`. Claude Code also runs this hook for scheduled prompts, subagent
+    reports, and messages from other sessions, and its documented input does not
+    say where a message came from. A `PreToolUse` guard therefore blocks
+    scheduling or sending a decision, and deny rules cover direct changes. These
+    reduce the risk but cannot prove that the user typed a message. Some
+    destructive commands are always denied. Only listed command forms and
+    narrow, unprotected targets can be saved as allowed. Saved rules apply to
+    `agy` for one run at a time and to the Claude Code local settings. Codex
+    keeps its own sandbox. Custom tools receive the denied list as instructions
+    only.
 *   **Tamper check**: Changes to control files during a run are restored and
     reported. The check runs after the process ends.
 
