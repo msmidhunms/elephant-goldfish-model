@@ -22,6 +22,8 @@ Reviews and validates a design document through specialized reviewer personas.
 2.  **Artifact-First & Style**: Never dump drafts or reports in chat; write every report to the working or artifact directory, share its path, and use direct plain English with adversarial scrutiny (never `"brilliant"`, `"great"`, `"smart"`, `"correct"`, `"perfect"`, `"excellent"`, `"spot-on"`, or apologies).
 3.  **Interaction Invariants**: Every modal gate MUST contain strictly one question (`len(questions) == 1`), set `is_multi_select: false` (no multi-select checklists, protecting the `5 -> 6 -> 7 -> 8 -> 9` stage order), put the primary default action as Option 0 with no `(Recommended)` prefix on any option, emit non-empty visible chat text first, and be the sole tool call in its model response step (finish report writes or reads in an earlier step of the turn first). Ask open-ended paths/lists in plain chat.
 
+4.  **External Goldfish (opt-in, Claude Code only)**: If the workspace has `.egm/roster.json`, read and follow *External Goldfish* in the execution instructions before you dispatch any reviewer. It adds a consent question and can replace the spawn step for the personas it assigns. Stage order, targets, standards, and report files do not change. Without that file, or if you cannot read that section, use native Goldfish only.
+
 ## Inputs
 
 * **`TargetFile`**: Absolute or relative path to the design document.

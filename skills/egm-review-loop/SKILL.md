@@ -43,6 +43,13 @@ use direct dispatch instead of the synthesizer. See `docs/harnesses.md`.
 If your harness has no subagent tool, stop and tell the user: a review in the same
 context is not a Goldfish review.
 
+**External Goldfish (opt-in, Claude Code only)**: If the workspace has
+`.egm/roster.json`, read and follow *External Goldfish* in
+`resources/execution_instructions.md` at the plugin root before you dispatch any
+reviewer. It adds a consent question and can replace the spawn step for the
+personas it assigns. The other loop rules do not change. Without that file, or
+if you cannot read that section, use native Goldfish only.
+
 ## Inputs
 
 The caller or user provides exactly these parameters:

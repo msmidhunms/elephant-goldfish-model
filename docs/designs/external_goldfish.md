@@ -86,8 +86,10 @@ User <-> Elephant (Claude Opus main session)
                       |-- <workspace>/.egm/   (roster override, tasks, runs)
 ```
 
-*   **Opt-in**: The feature is active only when the workspace has
-    `.egm/roster.json`.
+*   **Opt-in**: The feature is available only when the workspace has
+    `.egm/roster.json`. That file can come with a cloned repository, so each
+    review also asks the user before it sends anything to an external model.
+    Native reviewers are the default, including when no one can answer.
 *   **Location**: The code lives in `external_goldfish/` at the plugin root. It
     takes the workspace as an argument. In an installed plugin, the code is
     outside the workspace that a writing Goldfish can change.
