@@ -107,8 +107,9 @@ User <-> Elephant (Claude Opus main session)
     once, then recorded as `not run`. The Elephant does not replace it with its
     own review.
 *   **Permissions**: Only a message typed by the user records a decision, through
-    a Claude Code `UserPromptSubmit` hook. Destructive commands are always
-    denied. Broad rules cannot be saved as allowed. Saved rules apply to `agy`
+    a Claude Code `UserPromptSubmit` hook. Some destructive commands are
+    always denied. Only listed command forms and narrow, unprotected targets can
+    be saved as allowed. Saved rules apply to `agy`
     for one run at a time and to the Claude Code local settings. Codex keeps its
     own sandbox. Custom tools receive the denied list as instructions only.
 *   **Tamper check**: Changes to control files during a run are restored and
