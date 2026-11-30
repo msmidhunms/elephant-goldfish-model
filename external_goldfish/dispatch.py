@@ -33,6 +33,9 @@ LIMITS = {
              "verified.",
     "agy": "Read-only relies on plan mode, which is not verified to block "
            "writes. Skipping instruction files is not verified.",
+    "custom": "Read-only is only a label, which the dispatcher does not "
+              "enforce. A new session and skipped instruction files depend on "
+              "the configured command.",
 }
 BRIEF_RULES = """
 You start with no earlier conversation. Use only this brief and the files it
@@ -46,8 +49,15 @@ task is incomplete.
 def command(goldfish: dict, workspace: Path, prompt: str,
             report: Path) -> tuple[list, str | None]:
   """Return the argument list and standard input for one new session."""
+  if goldfish["cli"] == "custom":
+    # The prompt is inserted whole, so text inside it is never replaced.
+    return ([prompt if part == "{prompt}"
+             else part.replace("{model}", goldfish["model"])
+             for part in goldfish["argv"]], None)
   if goldfish["cli"] == "codex":
-    return (["codex", "exec", "--ephemeral", "-C", str(workspace),
+    local = (["--oss", "--local-provider", goldfish["local_provider"]]
+             if "local_provider" in goldfish else [])
+    return (["codex", "exec", "--ephemeral", *local, "-C", str(workspace),
              "-m", goldfish["model"], "-s", "read-only",
              "-c", "project_doc_max_bytes=0", "-o", str(report), "-"], prompt)
   # No --continue or --conversation, so agy starts a new conversation.
@@ -110,9 +120,11 @@ def run(name: str, goldfish: dict, workspace: Path, brief: str,
   if not ignore.exists():
     ignore.write_text("*\n", encoding="utf-8")
   prompt = f"{brief.strip()}\n{BRIEF_RULES}"
+  custom = goldfish["cli"] == "custom"
+  program = goldfish["argv"][0] if custom else goldfish["cli"]
   failures = []
-  if not shutil.which(goldfish["cli"]):
-    failures.append(f"{goldfish['cli']} is not installed or not on PATH")
+  if not shutil.which(program):
+    failures.append(f"{program} is not installed or not on PATH")
     report, err = "", ""
   else:
     for _ in range(ATTEMPTS):
@@ -124,7 +136,7 @@ def run(name: str, goldfish: dict, workspace: Path, brief: str,
   lines = [
       f"# External Goldfish: {name}", "",
       f"*   Status: {'completed' if completed else 'not run'}",
-      f"*   Tool: {goldfish['cli']}",
+      f"*   Tool: {goldfish['cli']}" + (f" ({goldfish['tool']})" if custom else ""),
       f"*   Model requested: {goldfish['model']}",
       f"*   Isolation limits: {LIMITS[goldfish['cli']]}",
   ]

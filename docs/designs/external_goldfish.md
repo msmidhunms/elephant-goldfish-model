@@ -91,6 +91,10 @@ User <-> Elephant (Claude Opus main session)
 *   **Location**: The code lives in `external_goldfish/` at the plugin root. It
     takes the workspace as an argument. In an installed plugin, the code is
     outside the workspace that a writing Goldfish can change.
+*   **Custom tools**: Their commands come only from `~/.egm/tools.json`. A
+    workspace roster names a tool but cannot define its command, so a cloned
+    repository cannot choose which program runs. Read-only access is not
+    enforced for a custom tool.
 *   **Isolation**: Each review is a new process with no resumed conversation.
     The brief holds only the persona path, standard, target, and approved
     context. Reviewers run read-only. This is weaker than the native Claude

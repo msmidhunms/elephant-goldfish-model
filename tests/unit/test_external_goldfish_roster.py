@@ -99,3 +99,83 @@ def test_command_reports_off_listing_and_errors(
   assert main([str(opt_in(tmp_path, "{"))]) == 1
   assert "Invalid roster" in capsys.readouterr().err
   assert main([]) == 2
+
+
+CUSTOM = ENTRY | {"cli": "custom", "tool": "mine"}
+ARGV = ["some-tool", "--model={model}", "{prompt}"]
+
+
+def tools_file(folder: Path, argv: object) -> Path:
+  path = folder / "tools.json"
+  path.write_text(json.dumps({"tools": {"mine": {"argv": argv}}}))
+  return path
+
+
+def workspace_with(tmp_path: Path, entry: dict) -> Path:
+  (tmp_path / "workspace").mkdir()
+  return opt_in(tmp_path / "workspace", {"goldfish": {"extra": entry}})
+
+
+def test_custom_command_comes_from_the_user_file(tmp_path: Path) -> None:
+  workspace = workspace_with(tmp_path, CUSTOM)
+  roster = load(workspace, tools=tools_file(tmp_path, ARGV))
+  assert roster["extra"]["argv"] == ARGV
+  assert "[custom/mine:some-model" in describe(roster)
+
+
+def test_user_tools_file_is_in_the_home_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  monkeypatch.setenv("HOME", str(tmp_path))
+  (tmp_path / ".egm").mkdir()
+  tools_file(tmp_path / ".egm", ARGV)
+  assert load(workspace_with(tmp_path, CUSTOM))["extra"]["argv"] == ARGV
+
+
+def test_workspace_cannot_define_a_command(tmp_path: Path) -> None:
+  workspace = workspace_with(tmp_path, CUSTOM | {"argv": ["sh", "{prompt}"]})
+  with pytest.raises(RosterError, match="exactly these fields"):
+    load(workspace, tools=tools_file(tmp_path, ARGV))
+
+
+def test_tools_file_inside_the_workspace_is_rejected(tmp_path: Path) -> None:
+  workspace = workspace_with(tmp_path, CUSTOM)
+  with pytest.raises(RosterError, match="outside the workspace"):
+    load(workspace, tools=tools_file(workspace, ARGV))
+
+
+@pytest.mark.parametrize("argv, message", [
+    ("some-tool {prompt}", "list of non-empty text"),
+    ([], "list of non-empty text"),
+    (["some-tool", 1, "{prompt}"], "list of non-empty text"),
+    (["./some-tool", "{prompt}"], "absolute path"),
+    (["{prompt}"], "absolute path"),
+    (["some-tool"], "separate"),
+    (["some-tool", "--p={prompt}"], "separate"),
+    (["some-tool", "{prompt}", "{prompt}"], "separate"),
+])
+def test_unsafe_custom_command_is_rejected(
+    tmp_path: Path, argv: object, message: str,
+) -> None:
+  workspace = workspace_with(tmp_path, CUSTOM)
+  with pytest.raises(RosterError, match=message):
+    load(workspace, tools=tools_file(tmp_path, argv))
+
+
+def test_unknown_tool_and_missing_file_are_rejected(tmp_path: Path) -> None:
+  workspace = workspace_with(tmp_path, CUSTOM | {"tool": "other"})
+  with pytest.raises(RosterError, match="tools.json"):
+    load(workspace, tools=tmp_path / "tools.json")
+  with pytest.raises(RosterError, match="unknown tool"):
+    load(workspace, tools=tools_file(tmp_path, ARGV))
+
+
+def test_local_provider_is_limited_to_codex(tmp_path: Path) -> None:
+  local = ENTRY | {"local_provider": "ollama"}
+  roster = load(opt_in(tmp_path, {"goldfish": {"extra": local}}))
+  assert "[codex/ollama:" in describe(roster)
+  for change, message in (({"local_provider": "remote"}, "must be one of"),
+                          ({"cli": "agy"}, "exactly these fields")):
+    opt_in(tmp_path, {"goldfish": {"extra": local | change}})
+    with pytest.raises(RosterError, match=message):
+      load(tmp_path)

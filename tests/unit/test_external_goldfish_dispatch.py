@@ -163,3 +163,33 @@ def test_command_line_checks_before_running(fake, capsys) -> None:
   assert "writer" in capsys.readouterr().out
   assert main(request) == 0
   assert capsys.readouterr().out.startswith("completed: ")
+
+
+def test_codex_local_provider_stays_read_only(tmp_path: Path) -> None:
+  local = GOLDFISH["codex"] | {"local_provider": "ollama"}
+  args, _ = command(local, tmp_path, "task", tmp_path / "o")
+  assert args[args.index("--local-provider") + 1] == "ollama"
+  assert "--oss" in args and args[args.index("-s") + 1] == "read-only"
+
+
+def test_custom_tool_gets_the_prompt_unchanged(fake) -> None:
+  workspace, calls = fake
+  (workspace.parent / "bin/codex").rename(workspace.parent / "bin/other-tool")
+  custom = GOLDFISH["agy"] | {
+      "cli": "custom", "tool": "mine",
+      "argv": ["other-tool", "--model={model}", "{prompt}"]}
+  completed, path = run("oss", custom, workspace, "Keep {model} as text")
+  [call] = calls()
+  assert call["args"][0] == "--model=some-model"
+  assert call["args"][1].startswith("Keep {model} as text\n")
+  text = path.read_text()
+  assert completed and "Tool: custom (mine)" in text
+  assert "does not enforce" in text and "agy finding" in text
+
+
+def test_missing_custom_program_is_not_run(fake) -> None:
+  workspace, _ = fake
+  custom = GOLDFISH["agy"] | {"cli": "custom", "tool": "mine",
+                              "argv": ["absent-tool", "{prompt}"]}
+  completed, path = run("oss", custom, workspace, "x")
+  assert not completed and "absent-tool is not installed" in path.read_text()
